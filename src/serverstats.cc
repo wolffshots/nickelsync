@@ -28,6 +28,41 @@ static const int STATS_TIMEOUT_MS = 15 * 1000;
 // CCP lets through only some user agents. The live list has "*Kobo*".
 static char const STATS_AGENT[] = "NickelSync (Kobo)";
 
+// apiEndpoint returns the api_endpoint of Nickel without a final slash. The
+// api_endpoint of Calibre-Web is https://<server>/kobo/<token>. Never log it:
+// the token is a credential.
+static QString apiEndpoint() {
+    QString endpoint = QSettings(QStringLiteral(NICKEL_CONF), QSettings::IniFormat)
+                           .value(QStringLiteral("OneStoreServices/api_endpoint"))
+                           .toString();
+    while (endpoint.endsWith('/'))
+        endpoint.chop(1);
+    return endpoint;
+}
+
+// stateRequest is the GET of the reading state of a book, as Nickel sends it,
+// with no X-Kobo-DeviceId header.
+static QNetworkReply *stateRequest(QObject *owner, QString const &endpoint, QString const &bookId) {
+    // Create the manager after Wi-Fi is up. Qt 5.2 can mark a manager that was
+    // created offline as not accessible, and it then fails each request. Qt 6
+    // has no network accessibility.
+    QNetworkAccessManager *nam = new QNetworkAccessManager(owner);
+#if QT_VERSION_MAJOR < 6
+    nam->setNetworkAccessible(QNetworkAccessManager::Accessible);
+#endif
+    QNetworkRequest req(QUrl(endpoint + QStringLiteral("/v1/library/") +
+                             QString::fromLatin1(QUrl::toPercentEncoding(bookId)) + QStringLiteral("/state")));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(STATS_AGENT));
+    req.setRawHeader("Accept", "application/json");
+    return nam->get(req);
+}
+
+// syncedOnServer is true if the server can have a reading state for the book.
+static bool syncedOnServer(QString const &endpoint, QString const &bookId) {
+    return !bookId.isEmpty() && !bookId.startsWith(QLatin1String("file://")) &&
+           endpoint.contains(QLatin1String("/kobo/"));
+}
+
 ServerStats::ServerStats(QString const &bookId, int spacing, QWidget *parent) : QWidget(parent), bookId(bookId) {
     setObjectName(QStringLiteral("nsServerStats"));
     rows = new QVBoxLayout(this);
@@ -43,13 +78,7 @@ ServerStats::ServerStats(QString const &bookId, int spacing, QWidget *parent) : 
     timeout.setSingleShot(true);
     connect(&timeout, SIGNAL(timeout()), this, SLOT(onTimeout()));
 
-    // The api_endpoint of Calibre-Web is https://<server>/kobo/<token>. Never
-    // log it: the token is a credential.
-    endpoint = QSettings(QStringLiteral(NICKEL_CONF), QSettings::IniFormat)
-                   .value(QStringLiteral("OneStoreServices/api_endpoint"))
-                   .toString();
-    while (endpoint.endsWith('/'))
-        endpoint.chop(1);
+    endpoint = apiEndpoint();
     if (bookId.isEmpty())
         showMessage(QStringLiteral("No open book."), "none");
     else if (bookId.startsWith(QLatin1String("file://")))
@@ -92,18 +121,7 @@ void ServerStats::load() {
         return;
     started = true;
     showMessage(QStringLiteral("Loading the server stats"), "loading");
-    // Create the manager after Wi-Fi is up. Qt 5.2 can mark a manager that was
-    // created offline as not accessible, and it then fails each request. Qt 6
-    // has no network accessibility.
-    QNetworkAccessManager *nam = new QNetworkAccessManager(this);
-#if QT_VERSION_MAJOR < 6
-    nam->setNetworkAccessible(QNetworkAccessManager::Accessible);
-#endif
-    QNetworkRequest req(QUrl(endpoint + QStringLiteral("/v1/library/") +
-                             QString::fromLatin1(QUrl::toPercentEncoding(bookId)) + QStringLiteral("/state")));
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(STATS_AGENT));
-    req.setRawHeader("Accept", "application/json");
-    reply = nam->get(req);
+    reply = stateRequest(this, endpoint, bookId);
     connect(reply, SIGNAL(finished()), this, SLOT(onReply()));
     timeout.start(STATS_TIMEOUT_MS);
     nh_log("NickelSync: STATS: GET state");
@@ -227,4 +245,64 @@ void ServerStats::addRow(QString const &key, QString const &value) {
     // the rows now, in the same paint as the hide of the message.
     k->show();
     v->show();
+}
+
+void PlaceCheck::start(QString const &bookId, int timeoutMs) {
+    QString endpoint = apiEndpoint();
+    if (!syncedOnServer(endpoint, bookId)) {
+        // Queued, so that the caller sees the signal after start() returns.
+        // Qt 5.2 has no QTimer::singleShot with a functor.
+        QMetaObject::invokeMethod(this, "onNotChecked", Qt::QueuedConnection);
+        return;
+    }
+    timeout.setSingleShot(true);
+    connect(&timeout, SIGNAL(timeout()), this, SLOT(onTimeout()));
+    reply = stateRequest(this, endpoint, bookId);
+    connect(reply, SIGNAL(finished()), this, SLOT(onReply()));
+    timeout.start(timeoutMs);
+    nh_log("NickelSync: PLACE: GET state");
+}
+
+void PlaceCheck::onNotChecked() {
+    done(NotChecked);
+}
+
+void PlaceCheck::onTimeout() {
+    if (reply) {
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
+    }
+    nh_log("NickelSync: PLACE: timed out");
+    done(Unknown);
+}
+
+void PlaceCheck::onReply() {
+    QNetworkReply *r = reply.data();
+    if (!r)
+        return;
+    timeout.stop();
+    r->deleteLater();
+    int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    // Log the status only. The URL and the error string have the token in them.
+    nh_log("NickelSync: PLACE: HTTP %d, error %d", status, int(r->error()));
+    done(status == 200 ? verdict(r->readAll()) : Unknown);
+}
+
+void PlaceCheck::done(Verdict v) {
+    if (ended)
+        return;
+    ended = true;
+    Q_EMIT checked(int(v));
+}
+
+PlaceCheck::Verdict PlaceCheck::verdict(QByteArray const &body) {
+    QJsonArray states = QJsonDocument::fromJson(body).array();
+    if (states.isEmpty() || !states.at(0).isObject())
+        return Unknown;
+    QJsonObject mark = states.at(0).toObject().value(QStringLiteral("CurrentBookmark")).toObject();
+    QString where = mark.value(QStringLiteral("Location")).toObject().value(QStringLiteral("Value")).toString();
+    if (!where.isEmpty() || mark.value(QStringLiteral("ProgressPercent")).toDouble() <= 0)
+        return Usable;
+    return NoLocation;
 }

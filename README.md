@@ -63,6 +63,7 @@ NickelSync shows a short message for each step. The messages show at the top of 
 | Reading position sent | `QuickSync` inside a book: NickelSync sent the position of the open book and skipped the full sync. |
 | Reading position received | `QuickSync` inside a book: the server has a newer position, and Nickel shows its prompt. NickelSync skipped the full sync. |
 | Reading position not synced | `QuickSync` inside a book: NickelSync could not send the position. |
+| Server position has no Kobo location | Inside a book: the server has a position, but no Kobo location for it. NickelSync did not send the Kobo position. See [Reading position](#reading-position). |
 | Sync not confirmed | The sync finished, but Nickel did not update its last sync time. The sync can have failed. Check the result on the server. |
 | Sync did not start | Nickel did not start a sync within 20 seconds. |
 | Sync timed out | The sync did not finish within 5 minutes. |
@@ -79,7 +80,13 @@ When you tap **Sync now** inside a book, NickelSync first gets the position of t
 - Tap the accept button to go to the server position.
 - Tap the cancel button to stay on the current page.
 
-NickelSync does not send the Kobo position while the prompt is open. If no prompt shows, NickelSync sends the current page to the server. Then it runs the full sync.
+NickelSync does not send the Kobo position while the prompt is open. If no prompt shows, NickelSync asks the server for its position first:
+
+- If the server position has a Kobo location, or the server has no position, NickelSync sends the current page to the server.
+- If the server has a percentage but no Kobo location, NickelSync does not send the position. It shows "Server position has no Kobo location". Nickel shows no prompt for such a position, so a send would replace it on the server. This can happen after a KOReader sync, for example from a CrossPoint reader. Sync the other reader again, then sync the Kobo.
+- If the server does not answer within 10 seconds, NickelSync does not send the position.
+
+Then NickelSync runs the full sync.
 
 The order matters. If the Kobo sent its position first, the server would never have a newer position, and the prompt would never show.
 
@@ -200,7 +207,7 @@ NickelSync finds the book on Hardcover from the ISBN in the Kobo database. If th
 
 ## Log
 
-Each sync writes a log to `KOBOeReader/.adds/nickelsync/log.txt`. The next sync replaces the file. NickelSync also writes to the system log with the prefix `NickelSync:`.
+Each sync writes a log to `KOBOeReader/.adds/nickelsync/log.txt`. The next sync moves the file to `log.prev.txt`, so the log of the sync before also stays. NickelSync also writes to the system log with the prefix `NickelSync:`.
 
 ## Uninstall
 

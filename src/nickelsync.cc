@@ -8,8 +8,9 @@
 // sends it only when the user leaves the book. So inside a book, NickelSync
 // first gets the position from the server through the reader slot onResume().
 // Nickel then shows its "Sync to last page read?" prompt if the server is
-// newer. If no prompt shows, NickelSync sends the position with the
-// ReadingView signals saveBookmark() and sendBookmark(Volume), which Nickel
+// newer. If no prompt shows, NickelSync checks that the server position has a
+// Kobo location (PlaceCheck in serverstats.cc). Then it sends the position with
+// the ReadingView signals saveBookmark() and sendBookmark(Volume), which Nickel
 // emits when the user leaves a book. With QuickSync=true in the config,
 // NickelSync stops after the position sync. If it gets no position from the
 // server, or no book is open, it runs the full sync.
@@ -69,6 +70,7 @@
 #define NS_DIR       "/mnt/onboard/.adds/nickelsync"
 #define NS_CONFIG    NS_DIR "/config.ini"
 #define NS_LOG       NS_DIR "/log.txt"
+#define NS_LOG_PREV  NS_DIR "/log.prev.txt"
 #define NS_XFLAG     NS_DIR "/uninstall"
 #define NS_RECEIPT   NS_DIR "/.installed"
 #define NS_NM_DIR    "/mnt/onboard/.adds/nm"
@@ -89,6 +91,10 @@ static const int PULL_TIMEOUT_MS = 20 * 1000;
 // Delay after the answer, before the check for the prompt. Nickel opens the
 // prompt in the same call chain as the answer, so a short delay is enough.
 static const int PROMPT_WAIT_MS = 1500;
+// Time for the server to answer the check of its position before a push. The
+// backstop timer of NickelSync is a little longer than the request timeout.
+static const int PLACE_TIMEOUT_MS = 10 * 1000;
+static const int PLACE_BACKSTOP_MS = PLACE_TIMEOUT_MS + 2000;
 // Time for Nickel to emit syncStarted after the silentSync call.
 static const int START_TIMEOUT_MS = 20 * 1000;
 // Time for a started sync to emit finished.
@@ -219,7 +225,10 @@ void NickelSync::trigger(Mode mode, Origin from) {
     }
     origin = from;
 
-    QFile::remove(NS_LOG);
+    // Keep the log of the last run: a failed sync often comes before a tap that
+    // works, and the next tap would delete the evidence.
+    QFile::remove(NS_LOG_PREV);
+    QFile::rename(NS_LOG, NS_LOG_PREV);
     log("TRIGGER");
     if (!wire()) {
         toast("Sync failed", "Nickel is not ready");
@@ -337,6 +346,8 @@ void NickelSync::startPull() {
     }
 }
 
+static QString openBookId();
+
 void NickelSync::onPositionReceived() {
     if (state != Pulling)
         return;
@@ -378,9 +389,66 @@ void NickelSync::push() {
     position = "Reading position sent";
 }
 
+// startPlaceCheck runs when no prompt showed. Nickel shows no prompt for a
+// server position without a Location, for example a percentage that a KOReader
+// sync gave Calibre-Web. A push would replace that position with the Kobo
+// position, so first ask the server what it has.
+void NickelSync::startPlaceCheck() {
+    state = Verifying;
+    log("PLACE: checking the server position");
+    if (placeCheck) {
+        placeCheck->disconnect(this);
+        placeCheck->deleteLater();
+    }
+    placeCheck = new PlaceCheck(this);
+    connect(placeCheck, SIGNAL(checked(int)), this, SLOT(onPlaceChecked(int)));
+    timeout.start(PLACE_BACKSTOP_MS);
+    placeCheck->start(openBookId(), PLACE_TIMEOUT_MS);
+}
+
+void NickelSync::onPlaceChecked(int verdict) {
+    if (state != Verifying)
+        return;
+    timeout.stop();
+    if (placeCheck) {
+        placeCheck->disconnect(this);
+        placeCheck->deleteLater();
+        placeCheck = nullptr;
+    }
+    switch (verdict) {
+    case PlaceCheck::Usable:
+    case PlaceCheck::NotChecked:
+        state = Checking; // so that finish() waits for the upload
+        push();
+        break;
+    case PlaceCheck::NoLocation:
+        log("PLACE: the server position has no Kobo location, no push");
+        position = "Server position has no Kobo location";
+        break;
+    default:
+        // Without the server position, a push could replace a newer position
+        // from another device. So do not push.
+        log("PLACE: no server position, no push");
+        position = "Reading position not synced";
+        break;
+    }
+    afterPosition();
+}
+
+// afterPosition runs the full sync, or ends a quick sync.
+void NickelSync::afterPosition() {
+    if (!quickSync) {
+        startSync();
+        return;
+    }
+    log("QUICK: no full sync");
+    // position is empty only if the prompt shows.
+    finish(position.isEmpty() ? QStringLiteral("Reading position received") : position);
+}
+
 void NickelSync::startSync() {
     // startPull already showed the toast.
-    bool pulled = state == Pulling || state == Checking;
+    bool pulled = state == Pulling || state == Checking || state == Verifying;
     state = Requested;
     log("REQUESTING: N3SyncManager::silentSync");
     if (!pulled)
@@ -453,16 +521,14 @@ void NickelSync::onTimeout() {
     case Checking:
         if (promptVisible()) {
             log("PROMPT: the server has a newer position, no push");
+            afterPosition();
         } else {
-            push();
+            startPlaceCheck();
         }
-        if (!quickSync) {
-            startSync();
-        } else {
-            log("QUICK: no full sync");
-            // push() always sets position, so it is empty only if the prompt shows.
-            finish(position.isEmpty() ? QStringLiteral("Reading position received") : position);
-        }
+        break;
+    case Verifying:
+        log("PLACE: no verdict in time");
+        onPlaceChecked(PlaceCheck::Unknown);
         break;
     case Uploading:
         state = Idle;

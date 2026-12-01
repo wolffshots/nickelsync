@@ -26,6 +26,15 @@ static QByteArray stateJson() {
            "\"Location\":{\"Value\":\"kobo.18.2\",\"Type\":\"KoboSpan\",\"Source\":\"OEBPS/chapter07.xhtml\"}}}]";
 }
 
+// noLocationJson is a server position from a KOReader sync that Calibre-Web
+// could not convert to a Kobo location: a percentage only.
+static QByteArray noLocationJson() {
+    QByteArray id = simOptions.bookId.toUtf8();
+    return "[{\"EntitlementId\":\"" + id + "\",\"LastModified\":\"2026-11-30T19:58:00Z\","
+           "\"StatusInfo\":{\"LastModified\":\"2026-11-30T19:58:00Z\",\"Status\":\"Reading\"},"
+           "\"CurrentBookmark\":{\"LastModified\":\"2026-11-30T19:58:00Z\",\"ProgressPercent\":8}}]";
+}
+
 static void respond(QTcpSocket *s, int status, QByteArray const &body) {
     if (!s)
         return;
@@ -85,6 +94,9 @@ static void handle(QTcpSocket *s, QByteArray const &head) {
         serverLog(QStringLiteral("no answer"));
         break;
     case SimOptions::StatsStore:
+        break;
+    case SimOptions::StatsNoLocation:
+        QTimer::singleShot(400, [p] { respond(p, 200, noLocationJson()); });
         break;
     }
 }

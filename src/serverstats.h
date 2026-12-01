@@ -54,4 +54,41 @@ private:
     QPointer<QNetworkReply> reply;
 };
 
+// PlaceCheck asks the server for the reading state of the open book with the
+// same request as ServerStats. NickelSync uses it after a pull that showed no
+// Nickel prompt. Nickel shows no prompt for a server position without a
+// Location, for example a percentage from a KOReader sync. A push would then
+// replace that position on the server with the Kobo position.
+class PlaceCheck : public QObject {
+    Q_OBJECT
+
+public:
+    // Usable: the server position has a Location, or the server has no
+    // position. NoLocation: the server has a percentage but no Location.
+    // Unknown: no answer, or an answer that is not a reading state.
+    // NotChecked: the sync server is not Calibre-Web, or the book is not synced.
+    enum Verdict { Usable, NoLocation, Unknown, NotChecked };
+
+    explicit PlaceCheck(QObject *parent = nullptr) : QObject(parent) {}
+    // start sends the request. It emits checked() once, also for NotChecked.
+    void start(QString const &bookId, int timeoutMs);
+    // verdict classifies the body of a 200 answer.
+    static Verdict verdict(QByteArray const &body);
+
+Q_SIGNALS:
+    void checked(int verdict);
+
+private Q_SLOTS:
+    void onReply();
+    void onTimeout();
+    void onNotChecked();
+
+private:
+    void done(Verdict v);
+
+    QTimer timeout;
+    QPointer<QNetworkReply> reply;
+    bool ended = false;
+};
+
 #endif

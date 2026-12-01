@@ -66,6 +66,8 @@ if [ "${1:-}" = "--all" ]; then
     run full-server-newer   --server newer
     run quick               --pick "Sync reading position"
     run quick-server-newer  --pick "Sync reading position" --server newer
+    run quick-no-location   --pick "Sync reading position" --stats nolocation
+    run full-no-location    --stats nolocation
     run wifi-fail           --wifi fail
     run bar-hardcover       --bar-icons hardcover
     run bar-crowded         --bar-icons hardcover,kpm,other
@@ -90,6 +92,11 @@ if [ "${1:-}" = "--all" ]; then
     run auto-open           --auto open --expect pulls=1,pushes=1,syncs=0,toasts=0
     run auto-open-newer     --auto open --server newer --expect pulls=1,pushes=0,syncs=0,toasts=0
     run auto-open-wifi-on   --auto open --wifi on --expect pulls=0,pushes=0,syncs=0,toasts=0
+    # After a pull with no prompt, NickelSync asks the server for its position.
+    # A percentage with no Location, or no answer, keeps the Kobo position back.
+    run auto-open-no-location --auto open --stats nolocation --expect pulls=1,pushes=0,syncs=0,toasts=0
+    run auto-open-check-error --auto open --stats error --expect pulls=1,pushes=0,syncs=0,toasts=0
+    run auto-open-store     --auto open --stats store --expect pulls=1,pushes=1,syncs=0,toasts=0
     run auto-sleep          --auto sleep --expect pulls=0,pushes=1,syncs=1,toasts=0,suspended=1
     run auto-sleep-quick    --auto sleep --quick --expect pulls=0,pushes=1,syncs=0,toasts=0,suspended=1
     run auto-sleep-no-retry --auto sleep --no-retry --expect pushes=1,syncs=1,toasts=0,vetoes=1,suspended=1

@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QWidget>
 
+class PlaceCheck;
 class ServerStats;
 
 // NickelSync starts a native Kobo sync from its icon in the reading menu, or
@@ -48,6 +49,7 @@ private Q_SLOTS:
     void onConnected();
     void onConnectFailed();
     void onPositionReceived();
+    void onPlaceChecked(int verdict);
     void onSyncStarted();
     void onSyncFinished();
     void onDownloadStarted();
@@ -55,7 +57,7 @@ private Q_SLOTS:
     void onSettled();
 
 private:
-    enum State { Idle, Connecting, Pulling, Checking, Requested, Running, Settling, Uploading };
+    enum State { Idle, Connecting, Pulling, Checking, Verifying, Requested, Running, Settling, Uploading };
 
     bool wire();
     void addIcon(QWidget *menuView);
@@ -63,6 +65,8 @@ private:
     void moveToast(QObject *obj);
     QObject *openBook();
     void startPull();
+    void startPlaceCheck();
+    void afterPosition();
     void push();
     void startSync();
     void finish(QString const &result, QString const &detail = QString());
@@ -78,6 +82,7 @@ private:
     bool quickSync = false; // inside a book, sync only the reading position
     QDateTime baseline;
     QPointer<QWidget> view; // the ReadingView of the open book
+    PlaceCheck *placeCheck = nullptr; // the check of the server position before a push
     QString position;       // the reading position result, for the last toast
     QStringList toasts;     // the main texts of toasts that Nickel did not show yet
     QPointer<QWidget> page; // the open NickelSync page
