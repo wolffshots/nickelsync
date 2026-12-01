@@ -34,7 +34,9 @@ struct SimOptions {
     enum Server { ServerSame, ServerNewer, ServerNone };
     // The answer of the fake server to the server stats request (fakeserver.cc).
     // Store: the sync server is the Kobo store, so NickelSync sends nothing.
-    enum Stats { StatsOk, StatsSlow, StatsError, StatsMissing, StatsTimeout, StatsStore };
+    // NoLocation: the server position is a percentage with no Location, as a
+    // KOReader sync can leave it.
+    enum Stats { StatsOk, StatsSlow, StatsError, StatsMissing, StatsTimeout, StatsStore, StatsNoLocation };
     Wifi wifi = WifiOff;
     Server server = ServerSame;
     Stats stats = StatsOk;

@@ -19,12 +19,15 @@
 //                       "none" taps no button: the run waits for the server
 //                       stats, closes the page and checks that Wi-Fi is off
 //                       again if it was off at the start (--wifi off or fail).
-//   --stats ok|slow|error|missing|timeout|store
+//   --stats ok|slow|error|missing|timeout|store|nolocation
 //                       the answer of the fake Calibre-Web to the server stats
 //                       request (fakeserver.cc): ok after 0.4 s, slow (ok after
 //                       6 s), error (HTTP 500), missing (HTTP 404), timeout (no
 //                       answer, NickelSync waits 15 s), store (the sync server
-//                       is the Kobo store, so NickelSync sends nothing)
+//                       is the Kobo store, so NickelSync sends nothing),
+//                       nolocation (ok, but the position is a percentage with
+//                       no Location). NickelSync also sends this request after
+//                       a pull with no prompt, before it pushes.
 //   --book file         the open book is sideloaded (a file:// ContentID)
 //   --expect-stats S    with --pick none: the server stats state to expect,
 //                       done, error or none (default done)
@@ -655,7 +658,7 @@ int main(int argc, char **argv) {
             simOptions.barIcons = v.split(',', QString::SkipEmptyParts);
             i++;
         } else if (a == "--stats") {
-            QStringList modes = {"ok", "slow", "error", "missing", "timeout", "store"};
+            QStringList modes = {"ok", "slow", "error", "missing", "timeout", "store", "nolocation"};
             if (!modes.contains(v)) {
                 std::fprintf(stderr, "sim: unknown --stats %s\n", qPrintable(v));
                 return 2;
