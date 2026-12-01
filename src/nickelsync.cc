@@ -149,6 +149,14 @@ QWidget *(*MainWindowController__pushView)(MainWindowController *, QWidget *);
 
 // Content__getId (server stats and Hardcover), Content__getTitle and
 // Content__getAttribution are optional. hardcover.cc defines them (nickel.h).
+#if QT_VERSION_MAJOR >= 6
+// Firmware 5.18 and 6.x have Content::getId(QString const&) const in place of
+// Content::getId() const. In libnickel 6.0.279225 the function does not read
+// the QString: it returns the same ID as getId() on 4.x. So call it with an
+// empty QString.
+static QString (*Content__getIdArg)(void const *, QString const &);
+static QString Content__getIdFw6(void const *content) { return Content__getIdArg(content, QString()); }
+#endif
 
 static NickelSync *controller = nullptr;
 
@@ -936,6 +944,10 @@ void NickelSync::log(QString const &line) {
 // ---- NickelHook --------------------------------------------------------
 
 static int nickelsync_init() {
+#if QT_VERSION_MAJOR >= 6
+    if (Content__getIdArg)
+        Content__getId = Content__getIdFw6;
+#endif
     controller = new NickelSync();
 
     // The trigger file is on tmpfs, so it is missing after each boot.
@@ -1079,7 +1091,11 @@ static struct nh_dlsym NickelSyncDlsym[] = {
     { .name = "_ZNK22N3PowerWorkflowManager8sleepingEv",                     .out = nh_symoutptr(N3PowerWorkflowManager__sleeping),         .desc = "auto-sync on sleep", .optional = true },
     { .name = "_ZN20ScopedSuspendDisableC1Ev",                               .out = nh_symoutptr(ScopedSuspendDisable__constructor),        .desc = "auto-sync on sleep", .optional = true },
     { .name = "_ZN12PowerManager14sharedInstanceEv",                         .out = nh_symoutptr(PowerManager__sharedInstance),             .desc = "auto-sync on sleep", .optional = true },
+#if QT_VERSION_MAJOR >= 6
+    { .name = "_ZNK7Content5getIdERK7QString",                               .out = nh_symoutptr(Content__getIdArg),                        .desc = "server stats, Hardcover page", .optional = true },
+#else
     { .name = "_ZNK7Content5getIdEv",                                        .out = nh_symoutptr(Content__getId),                           .desc = "server stats, Hardcover page", .optional = true },
+#endif
     { .name = "_ZNK7Content8getTitleEv",                                     .out = nh_symoutptr(Content__getTitle),                        .desc = "Hardcover page", .optional = true },
     { .name = "_ZNK7Content14getAttributionEv",                              .out = nh_symoutptr(Content__getAttribution),                  .desc = "Hardcover page", .optional = true },
     {0},
